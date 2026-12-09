@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Coletor de Lixo</title>
+<meta name="claude:search" content="Jogo interativo de arrastar: um robô compactador de lixo se move pela tela para pegar bolinhas de lixo que caem do céu, somando pontos no topo. Tem tempo de 60 segundos, tela inicial e final e opção de trocar o robô por uma imagem própria. Parecido com jogos de pegar objetos que caem.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{
+  --bg1:#f4d9a6; --bg2:#e8b86a; --ink:#2b2218; --panel:#fff8ea; --accent:#c4561b; --muted:#6b5a44;
+  box-sizing:border-box; padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){ --bg1:#2a2118; --bg2:#4a3720; --ink:#f6ead3; --panel:#3a2e20; --accent:#f08a4b; --muted:#c9b896; }
+}
+:root[data-theme="dark"]{ --bg1:#2a2118; --bg2:#4a3720; --ink:#f6ead3; --panel:#3a2e20; --accent:#f08a4b; --muted:#c9b896; }
+html{scroll-padding-top:env(safe-area-inset-top,0px);height:100%}
+*{box-sizing:border-box}
+body{margin:0;height:100%;background:var(--bg1);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+#wrap{position:relative;width:100%;height:100%;background:linear-gradient(var(--bg1),var(--bg2))}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#hud{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:12px 16px;pointer-events:none}
+.chip{background:var(--panel);border-radius:999px;padding:8px 18px;font-weight:700;font-size:clamp(18px,4vw,30px);box-shadow:0 2px 8px rgba(0,0,0,.2)}
+.overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:20px}
+.card{background:var(--panel);border-radius:20px;padding:28px 24px;max-width:420px;width:100%;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.3)}
+h1{margin:0 0 8px;font-size:clamp(24px,6vw,34px)}
+p{margin:0 0 18px;color:var(--muted);line-height:1.4}
+button,label.btn{display:block;width:100%;border:0;border-radius:14px;padding:14px;font-size:18px;font-weight:700;cursor:pointer;background:var(--accent);color:#fff;margin-top:10px;text-align:center}
+label.btn{background:transparent;color:var(--ink);border:2px solid var(--muted);font-size:15px;font-weight:600}
+.big{font-size:56px;font-weight:800;color:var(--accent);margin:4px 0 12px}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c"></canvas>
+  <div id="hud"><div class="chip">Pontos: <span id="score">0</span></div><div class="chip"><span id="time">60</span>s</div></div>
+  <div id="start" class="overlay"><div class="card">
+    <h1>Coletor de Lixo</h1>
+    <p>Arraste o robô pela tela e pegue todas as bolinhas de lixo antes que elas caiam. Você tem 60 segundos!</p>
+    <button id="play">Jogar</button>
+  </div></div>
+  <div id="end" class="overlay hidden"><div class="card">
+    <h1>Tempo esgotado!</h1>
+    <p>Você coletou</p>
+    <div class="big" id="final">0</div>
+    <p>bolinhas de lixo</p>
+    <button id="again">Jogar de novo</button>
+  </div></div>
+</div>
+<script>
+const cv=document.getElementById("c"), ctx=cv.getContext("2d");
+const $=id=>document.getElementById(id);
+let W=0,H=0,dpr=1;
+function resize(){dpr=window.devicePixelRatio||1;W=cv.clientWidth;H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);}
+window.addEventListener("resize",resize);resize();
+
+const colors=["#7a8f3a","#b5651d","#8a8a8a","#c94f4f","#4f7fc9","#d4b13a"];
+let state="start",score=0,timeLeft=60,balls=[],pops=[],spawnT=0,elapsed=0,last=0;
+const bot={x:0,y:0,w:90,h:80};
+let userImg=null, down=false;
+
+function placeBot(){bot.w=Math.max(70,Math.min(110,W*0.22));bot.h=bot.w*0.9;bot.x=W/2;bot.y=H-bot.h/2-20;}
+placeBot();
+
+
+function start(){
+  score=0;timeLeft=60;balls=[];pops=[];spawnT=0;elapsed=0;state="play";
+  placeBot();$("score").textContent=0;$("time").textContent=60;
+  $("start").classList.add("hidden");$("end").classList.add("hidden");
+}
+$("play").onclick=start;$("again").onclick=start;
+
+function pt(e){const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top};}
+function move(e){const p=pt(e);const m=bot.w/2;
+  bot.x=Math.max(m,Math.min(W-m,p.x));}
+cv.addEventListener("pointerdown",e=>{down=true;cv.setPointerCapture(e.pointerId);move(e);});
+cv.addEventListener("pointermove",e=>{if(down)move(e);});
+cv.addEventListener("pointerup",()=>{down=false;});
+cv.addEventListener("pointercancel",()=>{down=false;});
+
+function spawn(){
+  const r=10+Math.random()*10;
+  balls.push({x:r+Math.random()*(W-2*r),y:-r,r,vy:(120+Math.random()*120)*(1+Math.floor(elapsed/10)*0.3),c:colors[Math.floor(Math.random()*colors.length)],rot:Math.random()*6});
+}
+
+function drawBot(){
+  const {x,y,w,h}=bot;
+  if(userImg){
+    const ar=userImg.width/userImg.height;let dw=w*1.2,dh=dw/ar;
+    ctx.drawImage(userImg,x-dw/2,y-dh/2,dw,dh);return;
+  }
+  const L=x-w/2,T=y-h/2;
+  ctx.fillStyle="#3b3b3b";rr(L,T+h*0.72,w,h*0.28,8);ctx.fill();
+  ctx.fillStyle="#d9a23b";rr(L+w*0.08,T+h*0.25,w*0.84,h*0.55,8);ctx.fill();
+  ctx.strokeStyle="#9a6d1b";ctx.lineWidth=2;ctx.stroke();
+  ctx.fillStyle="#8c8c8c";rr(L+w*0.4,T+h*0.12,w*0.2,h*0.15,4);ctx.fill();
+  ctx.fillStyle="#6a6a6a";rr(L+w*0.12,T,w*0.34,h*0.2,8);ctx.fill();rr(L+w*0.54,T,w*0.34,h*0.2,8);ctx.fill();
+  ctx.fillStyle="#fff";
+  [0.29,0.71].forEach(k=>{ctx.beginPath();ctx.arc(L+w*k,T+h*0.1,w*0.09,0,7);ctx.fill();});
+  ctx.fillStyle="#222";
+  [0.29,0.71].forEach(k=>{ctx.beginPath();ctx.arc(L+w*k,T+h*0.1,w*0.04,0,7);ctx.fill();});
+  ctx.fillStyle="#7a5410";ctx.fillRect(L+w*0.2,T+h*0.45,w*0.6,3);ctx.fillRect(L+w*0.2,T+h*0.58,w*0.6,3);
+}
+function rr(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+
+function drawBall(b){
+  ctx.fillStyle=b.c;ctx.beginPath();ctx.arc(b.x,b.y,b.r,0,7);ctx.fill();
+  ctx.fillStyle="rgba(0,0,0,.25)";ctx.beginPath();ctx.arc(b.x+Math.cos(b.rot)*b.r*0.35,b.y+Math.sin(b.rot)*b.r*0.35,b.r*0.3,0,7);ctx.fill();
+  ctx.fillStyle="rgba(255,255,255,.35)";ctx.beginPath();ctx.arc(b.x-b.r*0.3,b.y-b.r*0.3,b.r*0.22,0,7);ctx.fill();
+}
+
+function loop(t){
+  const dt=Math.min(0.05,(t-last)/1000||0);last=t;
+  ctx.clearRect(0,0,W,H);
+  if(state==="play"){
+    elapsed+=dt;timeLeft-=dt;
+    $("time").textContent=Math.max(0,Math.ceil(timeLeft));
+    spawnT-=dt;
+    if(spawnT<=0){spawn();spawnT=Math.max(0.25,0.8-elapsed/120);}
+    if(timeLeft<=0){state="end";$("final").textContent=score;$("end").classList.remove("hidden");}
+  }
+  const hw=bot.w*0.5,hh=bot.h*0.5;
+  for(let i=balls.length-1;i>=0;i--){
+    const b=balls[i];
+    if(state==="play")b.y+=b.vy*dt;
+    const cx=Math.max(bot.x-hw,Math.min(b.x,bot.x+hw)),cy=Math.max(bot.y-hh,Math.min(b.y,bot.y+hh));
+    if(state==="play"&&(b.x-cx)**2+(b.y-cy)**2<b.r*b.r){
+      score++;$("score").textContent=score;pops.push({x:b.x,y:b.y,t:0,c:b.c});balls.splice(i,1);continue;
+    }
+    if(b.y>H+b.r){balls.splice(i,1);continue;}
+    drawBall(b);
+  }
+  for(let i=pops.length-1;i>=0;i--){
+    const p=pops[i];p.t+=dt*3;if(p.t>=1){pops.splice(i,1);continue;}
+    ctx.strokeStyle=p.c;ctx.globalAlpha=1-p.t;ctx.lineWidth=3;ctx.beginPath();ctx.arc(p.x,p.y,10+p.t*30,0,7);ctx.stroke();ctx.globalAlpha=1;
+  }
+  drawBot();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
